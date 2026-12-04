@@ -2,4 +2,6 @@ build/
 *.o
 *.obj
 *.res
+__pycache__/
+*.pyc
 tools/icon-*.png

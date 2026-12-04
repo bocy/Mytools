@@ -9,6 +9,7 @@
 #include <commctrl.h>
 
 #include "base64_util.h"
+#include "icon_win.h"
 #include "json_fold.h"
 #include "json_format.h"
 #include "time_convert.h"
@@ -75,6 +76,12 @@ typedef struct App {
 
     HWND b64In, b64Out, b64Status, b64LblIn, b64LblOut;
     HWND btnB64Enc, btnB64Dec, btnB64Paste, btnB64Clear, btnB64Copy, btnB64Swap;
+
+    HICON icons[16];
+    int icon_px[16];
+    int icon_n;
+    HICON icon_small;
+    HICON icon_big;
 } App;
 
 static App g;
@@ -1023,6 +1030,60 @@ static int DpiOf(HWND hwnd) {
     return g.dpi > 0 ? g.dpi : 96;
 }
 
+/* Windows 10/11 taskbar slot is 24px at 96 DPI, not SM_CXICON (32).
+   Handing it a 32px bitmap makes the shell scale 32→24, which is the blur. */
+static int IconPx(int base, UINT dpi) {
+    int px;
+    if (dpi < 96) dpi = 96;
+    px = MulDiv(base, (int)dpi, 96);
+    if (px < 1) px = 1;
+    if (px > 256) px = 256;
+    return px;
+}
+
+static HICON IconCached(int px) {
+    int i;
+    HICON created;
+    if (px < 1) px = 1;
+    if (px > 256) px = 256;
+    for (i = 0; i < g.icon_n; i++) {
+        if (g.icon_px[i] == px && g.icons[i]) return g.icons[i];
+    }
+    created = icon_make(px);
+    if (!created) return NULL;
+    if (g.icon_n >= (int)(sizeof g.icons / sizeof g.icons[0])) {
+        for (i = 0; i < g.icon_n; i++) {
+            if (g.icons[i] && g.icons[i] != g.icon_small && g.icons[i] != g.icon_big) {
+                DestroyIcon(g.icons[i]);
+                g.icons[i] = created;
+                g.icon_px[i] = px;
+                return created;
+            }
+        }
+        return created;
+    }
+    g.icons[g.icon_n] = created;
+    g.icon_px[g.icon_n] = px;
+    g.icon_n++;
+    return created;
+}
+
+static void ApplyWindowIcons(HWND hwnd) {
+    UINT dpi = (UINT)DpiOf(hwnd);
+    HICON sm = IconCached(IconPx(16, dpi));
+    HICON lg = IconCached(IconPx(24, dpi));
+    if (sm) {
+        g.icon_small = sm;
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)sm);
+        SetClassLongPtrW(hwnd, GCLP_HICONSM, (LONG_PTR)sm);
+    }
+    if (lg) {
+        g.icon_big = lg;
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)lg);
+        SetClassLongPtrW(hwnd, GCLP_HICON, (LONG_PTR)lg);
+    }
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
@@ -1182,6 +1243,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         ApplyFonts();
         FillTabs();
+        ApplyWindowIcons(hwnd);
         SetStatusUtf8(g.jsonStatus, 0, kJsonHint);
         SetStatusUtf8(g.b64Status, 0, kB64Hint);
         SetStatusUtf8(g.timeStatus, 0, kTimeHint);
@@ -1201,7 +1263,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         RebuildFonts();
         FillTabs();
         LayoutAll();
+        ApplyWindowIcons(hwnd);
         return 0;
+    }
+    case WM_GETICON: {
+        UINT dpi = (UINT)lp;
+        int base;
+        HICON h;
+        if (dpi < 96 || dpi > 480) dpi = (UINT)DpiOf(hwnd);
+        base = (wp == ICON_SMALL || wp == ICON_SMALL2) ? 16 : 24;
+        h = IconCached(IconPx(base, dpi));
+        if (h) return (LRESULT)h;
+        break;
     }
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mi = (MINMAXINFO*)lp;
@@ -1229,6 +1302,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (g.fontCode) DeleteObject(g.fontCode);
         g.fontUi = NULL;
         g.fontCode = NULL;
+        {
+            int i;
+            for (i = 0; i < g.icon_n; i++) {
+                if (g.icons[i]) DestroyIcon(g.icons[i]);
+                g.icons[i] = NULL;
+            }
+            g.icon_n = 0;
+            g.icon_small = NULL;
+            g.icon_big = NULL;
+        }
         PostQuitMessage(0);
         return 0;
     default:
@@ -1248,7 +1331,6 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE prev, PWSTR cmd, int show) {
     RECT frame;
     int width, height, x, y;
     MSG msg;
-    HICON ico;
     wchar_t title[32];
     (void)prev;
     (void)cmd;
@@ -1278,7 +1360,10 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE prev, PWSTR cmd, int show) {
     g.brPanel = CreateSolidBrush(RGB(255, 255, 255));
     g.brEdit = CreateSolidBrush(RGB(255, 255, 255));
 
-    ico = LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTCOLOR);
+    /* Class icons are the vector mark at this monitor's caption and taskbar sizes.
+       WM_GETICON replaces them if a shell asks at another DPI. */
+    g.icon_small = IconCached(IconPx(16, (UINT)g.dpi));
+    g.icon_big = IconCached(IconPx(24, (UINT)g.dpi));
 
     memset(&wc, 0, sizeof wc);
     wc.cbSize = sizeof wc;
@@ -1287,8 +1372,8 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE prev, PWSTR cmd, int show) {
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = g.brBg;
     wc.lpszClassName = L"XgjMain";
-    wc.hIcon = ico;
-    wc.hIconSm = ico;
+    wc.hIcon = g.icon_big;
+    wc.hIconSm = g.icon_small;
     if (!RegisterClassExW(&wc)) return 1;
 
     memset(&wp, 0, sizeof wp);
