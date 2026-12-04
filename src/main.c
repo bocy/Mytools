@@ -1249,6 +1249,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE prev, PWSTR cmd, int show) {
     int width, height, x, y;
     MSG msg;
     HICON ico;
+    HICON ico_sm;
     wchar_t title[32];
     (void)prev;
     (void)cmd;
@@ -1278,7 +1279,12 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE prev, PWSTR cmd, int show) {
     g.brPanel = CreateSolidBrush(RGB(255, 255, 255));
     g.brEdit = CreateSolidBrush(RGB(255, 255, 255));
 
-    ico = LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTCOLOR);
+    /* Separate bitmaps so the caption uses the small icon instead of a scaled large one. */
+    ico = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                            GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+    ico_sm = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                               GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+    if (!ico_sm) ico_sm = ico;
 
     memset(&wc, 0, sizeof wc);
     wc.cbSize = sizeof wc;
@@ -1288,7 +1294,7 @@ int WINAPI wWinMain(HINSTANCE hinst, HINSTANCE prev, PWSTR cmd, int show) {
     wc.hbrBackground = g.brBg;
     wc.lpszClassName = L"XgjMain";
     wc.hIcon = ico;
-    wc.hIconSm = ico;
+    wc.hIconSm = ico_sm;
     if (!RegisterClassExW(&wc)) return 1;
 
     memset(&wp, 0, sizeof wp);
